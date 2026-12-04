@@ -1,0 +1,11 @@
+backend/.venv/
+backend/__pycache__/
+backend/*.pyc
+backend/**/__pycache__/
+*.pyc
+backend/oauth_launchpad.db
+frontend/node_modules/
+frontend/.next*/
+frontend/*.tsbuildinfo
+.env
+.env.local

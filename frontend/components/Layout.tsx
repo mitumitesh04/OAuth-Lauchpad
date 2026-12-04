@@ -1,0 +1,2 @@
+import Link from 'next/link';
+export default function Layout({children}:{children:React.ReactNode}){return <div className="shell"><aside className="sidebar"><Link href="/" className="brand">OAuth Launchpad<span>Integration readiness desk</span></Link><nav className="nav"><Link href="/">01 — App Library</Link><Link href="/investigate">02 — Investigations</Link><Link href="/workspace">03 — Setup Workspace</Link></nav></aside><main className="main">{children}</main></div>}

@@ -1,0 +1,2 @@
+'use client'; import {useEffect} from 'react'; import {useRouter} from 'next/navigation'; import {api} from '../../../lib/api';
+export default function NewWorkspace(){const router=useRouter();useEffect(()=>{const app=new URLSearchParams(window.location.search).get('app');if(app)api(`/guides/from-app/${app}`,{method:'POST'}).then((g:any)=>router.replace(`/guides/${g.id}`)).catch(()=>router.replace('/'));},[router]);return <p style={{padding:40}}>Preparing workspace…</p>}
