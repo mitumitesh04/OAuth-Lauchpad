@@ -1,11 +1,15 @@
 import json, logging, os, re, time
 import httpx
 from datetime import datetime, timezone
+from pathlib import Path
 from urllib.parse import urlparse
 from dotenv import load_dotenv
 from research_engine import collect_evidence, evidence_sources, evidence_claims, validate_guide
 from provider_profiles import profile_for
 
+# Resolve the project-local backend/.env from this module, not from whatever
+# directory happened to launch Uvicorn or the test command.
+load_dotenv(Path(__file__).with_name(".env"))
 load_dotenv()
 logger = logging.getLogger("oauth_launchpad.research")
 
