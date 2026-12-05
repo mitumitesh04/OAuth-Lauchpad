@@ -1,19 +1,49 @@
 import re
+import json
 import httpx
 from urllib.parse import urljoin, urlparse
 from bs4 import BeautifulSoup
 
 MAX_PAGE_BYTES = 1_500_000
 MAX_TEXT_CHARS = 24_000
-EMBEDDED_OAUTH_SIGNALS = (
-    "authorization code", "authorization endpoint", "access token",
-    "token endpoint", "redirect_uri", "redirect uri", "client_secret",
-    "client secret", "oauth 2.0", "pkce", "refresh token",
-)
 
 
 def _normalise(value: str) -> str:
     return " ".join((value or "").replace("\xa0", " ").split())
+
+
+def _looks_like_scope_token(value: str) -> bool:
+    token = (value or "").strip(" `.,;()[]{}\"").lower()
+    if value != value.lower():
+        return False
+    if not token or token.startswith(("http", "localhost", "api.")):
+        return False
+    if token.endswith((".json", ".png", ".jpg", ".js", ".css", ".html")):
+        return False
+    parts = re.split(r"[.:]", token)
+    if len(parts) < 2 or any(len(part) < 2 for part in parts):
+        return False
+    # Scope catalogs commonly end in an action. Require that for short
+    # two-part tokens, while allowing namespaced scopes with three+ segments.
+    return len(parts) >= 3 or parts[-1] in {"read", "write", "publish", "delete", "manage", "admin", "full"}
+
+
+def _json_document_strings(value):
+    """Return human-readable strings from serialized documentation data only."""
+    output = []
+    if isinstance(value, dict):
+        for child in value.values():
+            output.extend(_json_document_strings(child))
+    elif isinstance(value, list):
+        for child in value:
+            output.extend(_json_document_strings(child))
+    elif isinstance(value, str):
+        text = _normalise(value)
+        lowered = text.lower()
+        code_markers = ("(()=>", "function(", "window.", "const ", "webpack", "sentry", "__next", "<script", "${")
+        if len(text) >= 40 and not any(marker in lowered for marker in code_markers):
+            output.append(text)
+    return output
 
 
 def _parse_response(response):
@@ -31,13 +61,15 @@ def _parse_response(response):
     embedded = []
     for script in soup.find_all("script"):
         value = script.string or script.get_text(" ")
-        lowered = (value or "").lower()
-        # Login pages commonly contain google_client_id, Sentry metadata or a
-        # generic `oauth` flag. Those values are application bootstrap data,
-        # not provider OAuth requirements, so require multiple strong signals.
-        signal_count = sum(signal in lowered for signal in EMBEDDED_OAUTH_SIGNALS)
-        if value and signal_count >= 2:
-            embedded.append(value[:80_000])
+        script_type = (script.get("type") or "").lower()
+        # Only inspect explicit JSON data blocks. Never append raw JavaScript:
+        # login/bootstrap bundles often contain strings such as client_id,
+        # scope and redirect_uri that are unrelated to provider documentation.
+        if value and ("json" in script_type or script.get("id") in {"__NEXT_DATA__", "__data__"}):
+            try:
+                embedded.extend(_json_document_strings(json.loads(value)))
+            except (json.JSONDecodeError, TypeError):
+                pass
     content = soup.find("main") or soup.find("article") or soup.find(attrs={"role": "main"}) or soup.body or soup
     for tag in content.find_all(["script", "style", "nav", "footer", "header", "aside", "form"]):
         tag.decompose()
@@ -93,7 +125,9 @@ def extract_claims(text: str, url: str, title: str = ""):
     def add(kind, claim):
         claim = _normalise(claim)
         key = (kind, claim.lower())
-        if len(claim) > 24 and key not in seen:
+        lowered = claim.lower()
+        code_markers = ("const ", "window.", "(()=>", "function(", "${", "*redacted*", "ipltEvents".lower())
+        if len(claim) > 24 and key not in seen and not any(marker in lowered for marker in code_markers):
             seen.add(key)
             claims.append({"type": kind, "claim": claim[:700], "source_url": url, "source_title": title or url, "verification_status": "verified"})
 
@@ -112,9 +146,12 @@ def extract_claims(text: str, url: str, title: str = ""):
     for sentence in re.split(r"(?<=[.!?])\s+|\n+", text):
         if not re.search(r"scope|permission", sentence, re.IGNORECASE):
             continue
-        tokens = re.findall(r"`([^`]{2,80})`|\b([a-z][a-z0-9_:.\-/]{2,60}:(?:read|write|read_write|full|add|delete))\b", sentence, re.IGNORECASE)
+        tokens = re.findall(r"`([^`]{2,80})`|\b([a-z][a-z0-9_-]*(?:[.:][a-z0-9_-]+){1,})\b", sentence, re.IGNORECASE)
         for left, right in tokens:
             name = left or right
-            if name and not name.lower().startswith(("http", "client", "redirect")):
+            if left and not re.fullmatch(r"[a-z][a-z0-9_.-]*(?::[a-z0-9_.-]+)?", left, re.IGNORECASE):
+                continue
+            lowered_name = (name or "").lower()
+            if _looks_like_scope_token(name) and not lowered_name.startswith(("client", "redirect")) and ".com" not in lowered_name:
                 add("scope", f"Scope/permission documented as {name}: {sentence}")
     return claims[:80]

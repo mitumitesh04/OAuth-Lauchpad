@@ -57,6 +57,32 @@ class ResearchEngineTests(unittest.TestCase):
         self.assertNotIn("google_client_id", text)
         self.assertEqual(extract_claims(text, str(Response.url), title), [])
 
+    def test_raw_javascript_is_not_research_evidence_but_json_doc_text_is(self):
+        class Response:
+            url = __import__("httpx").URL("https://hubspot.example.com/oauth")
+            headers = {"content-type": "text/html"}
+            content = b'''<html><head><title>OAuth</title></head><body><main>Loading...</main>
+            <script>const x={"scope":"${t}=*REDACTED*","redirect_uri":"/callback"};</script>
+            <script id="__NEXT_DATA__" type="application/json">{"article":"OAuth authorization code flow. Register a redirect URI and exchange the code for an access token."}</script>
+            </body></html>'''
+
+        text, _, _ = _parse_response(Response())
+        self.assertIn("authorization code flow", text)
+        self.assertNotIn("*REDACTED*", text)
+        self.assertFalse(any("REDACTED" in claim["claim"] for claim in extract_claims(text, str(Response.url))))
+
+    def test_dotted_and_colon_scopes_are_extracted_from_scope_text(self):
+        claims = extract_claims(
+            "Required scopes include `crm.objects.contacts.read` and `file_content:read` for the API permissions.",
+            "https://provider.example.com/oauth",
+        )
+        names = {claim["claim"].split("documented as ", 1)[-1].split(":", 1)[0].strip(" `") for claim in claims if claim["type"] == "scope"}
+        self.assertIn("crm.objects.contacts.read", names)
+        self.assertIn("file_content", names)
+        self.assertNotIn("e.g", names)
+        self.assertNotIn("app-hsmeta.json", names)
+        self.assertNotIn("req.Header.Add", names)
+
     def test_supplied_documentation_path_is_not_replaced_by_homepage(self):
         self.assertEqual(
             supplied_url_candidates("https://provider.example.com/docs/oauth?utm_source=test"),
