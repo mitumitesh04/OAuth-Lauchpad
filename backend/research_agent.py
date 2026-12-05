@@ -21,16 +21,6 @@ def _scope_name(claim: str) -> str:
 
 STEPS = ["Identifying provider", "Finding official developer documentation", "Reading OAuth registration pages", "Extracting scopes and redirect requirements", "Checking consent, publishing and verification", "Identifying provider-specific blockers", "Validating source evidence", "Generating complete setup guide"]
 
-def _safe(url):
-    p=urlparse(url)
-    if p.scheme not in {"http","https"} or not p.hostname or p.hostname in {"localhost","127.0.0.1","0.0.0.0"}: return False
-    try: return not ipaddress.ip_address(p.hostname).is_private
-    except ValueError: return True
-
-def _official(url):
-    host=urlparse(url).netloc.lower()
-    return not any(x in host for x in ["reddit.com","medium.com","stackoverflow.com"])
-
 def _canonical_url(url):
     parsed=urlparse(str(url))
     path=parsed.path or "/"
@@ -41,17 +31,8 @@ def _sources(findings):
     for item in findings:
         url=item.get("url")
         if not url or url in seen: continue
-        seen.add(url); output.append({"title":item.get("title") or url,"url":url,"source_type":"official" if _official(url) else "secondary","verification_status":"verified" if item.get("text") and "FETCH_FAILED" not in item["text"] else "unknown","supports":item.get("supports", "OAuth documentation or provider context")})
+        seen.add(url); output.append({"title":item.get("title") or url,"url":url,"source_type":item.get("source_type") or "secondary","verification_status":"verified" if item.get("text") and "FETCH_FAILED" not in item["text"] else "unknown","supports":item.get("supports", "OAuth documentation or provider context")})
     return output
-
-def _claim_summary(findings):
-    claims=[]; seen=set()
-    for item in findings:
-        for claim in item.get("claims", []):
-            key=(claim.get("type"), claim.get("claim"), claim.get("source_url"))
-            if key not in seen:
-                seen.add(key); claims.append(claim)
-    return claims[:120]
 
 def _apply_extracted_claims(guide, claims):
     """Use only retrieved evidence to fill missing fields; never guess."""

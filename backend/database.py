@@ -4,6 +4,10 @@ import sqlite3
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from dotenv import load_dotenv
+
+load_dotenv(Path(__file__).with_name(".env"))
+load_dotenv()
 
 DB_PATH = Path(os.getenv("DATABASE_PATH", Path(__file__).parent / "oauth_launchpad.db"))
 

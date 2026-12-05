@@ -44,6 +44,15 @@ class FakeGeminiResponse:
 
 
 class ResearchPipelineTests(unittest.TestCase):
+    def test_source_type_is_preserved_from_research_evidence(self):
+        sources = research_agent._sources([{
+            "url":"https://secondary.example.com/figma-oauth",
+            "title":"Secondary OAuth reference",
+            "text":"OAuth documentation",
+            "source_type":"secondary",
+        }])
+        self.assertEqual(sources[0]["source_type"], "secondary")
+
     def test_scope_tokens_keep_permission_action_and_are_deduplicated(self):
         guide = {"oauth_configuration": []}
         claims = [

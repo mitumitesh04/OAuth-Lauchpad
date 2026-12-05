@@ -1,7 +1,13 @@
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from urllib.parse import urlparse
+from pathlib import Path
+from dotenv import load_dotenv
 import ipaddress, os
+
+load_dotenv(Path(__file__).with_name(".env"))
+load_dotenv()
+
 from database import init_db, list_apps, get_app, save_generated, get_guide, update_task, list_generated_guides
 from research_agent import research
 from schemas import InvestigationRequest, TaskUpdate
