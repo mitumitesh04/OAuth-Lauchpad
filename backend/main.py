@@ -1,14 +1,16 @@
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from urllib.parse import urlparse
-import ipaddress
+import ipaddress, os
 from database import init_db, list_apps, get_app, save_generated, get_guide, update_task, list_generated_guides
 from research_agent import research
 from schemas import InvestigationRequest, TaskUpdate
 from seed import SEEDS
 
 app = FastAPI(title="OAuth Launchpad API", version="0.1.0")
-app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:3000"], allow_methods=["*"], allow_headers=["*"])
+frontend_url = os.getenv("FRONTEND_URL", "").rstrip("/")
+allowed_origins = ["http://localhost:3000"] + ([frontend_url] if frontend_url else [])
+app.add_middleware(CORSMiddleware, allow_origins=allowed_origins, allow_methods=["*"], allow_headers=["*"])
 init_db()
 from database import seed_apps
 seed_apps(SEEDS)
