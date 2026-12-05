@@ -35,7 +35,13 @@ def canonical_document_url(url: str) -> str:
     parsed=urlparse(str(url))
     # Fragments identify sections in the same document, not new evidence.
     # Tracking query parameters likewise should not create duplicate fetches.
-    return parsed._replace(fragment="", query="").geturl().rstrip("/") or str(url)
+    # Preserve a documentation path's trailing slash. Some documentation
+    # hosts route `/docs/oauth/` and `/docs/oauth` differently; stripping it
+    # can turn a valid supplied page into a 404.
+    clean = parsed._replace(fragment="", query="")
+    if not clean.path:
+        clean = clean._replace(path="/")
+    return clean.geturl() or str(url)
 
 
 def same_provider_host(candidate: str, website: str) -> bool:
@@ -58,7 +64,8 @@ def _provider_identity_match(text: str, url: str, website: str, app_name: str = 
     # body text is unsafe because provider docs commonly contain site-wide
     # navigation links to sibling products.
     haystack=f"{url} {title}".lower()
-    tokens=[token for token in ((app_name or "").lower().replace("-"," ").split() + _host(website).split(".")) if len(token)>3]
+    generic_host_labels={"www","developers","developer","docs","api","app","apps","portal"}
+    tokens=[token for token in ((app_name or "").lower().replace("-"," ").split() + _host(website).split(".")) if len(token)>3 and token not in generic_host_labels]
     return any(token in haystack for token in tokens)
 
 
@@ -73,8 +80,15 @@ def is_oauth_relevant(text: str, url: str, website: str, linked_from_oauth: bool
         return True
     # A linked scopes/permissions page may omit the word OAuth. It is trusted
     # only when reached from a page that already passed the full OAuth check.
-    linked_signal = any(term in lowered for term in ("scope", "permission", "access token", "redirect", "client"))
-    return linked_from_oauth and provider_match and linked_signal
+    # A linked page may omit the word OAuth, but it still must contain more
+    # than one concrete OAuth/API signal. This rejects ordinary provider docs
+    # such as plugin, design, or marketing pages that happen to mention
+    # "scope" once in navigation or prose.
+    linked_signal = any(term in lowered for term in ("scope", "permission")) and any(
+        term in lowered for term in ("access token", "token endpoint", "api", "redirect", "authorization", "read", "write")
+    )
+    doc_hint = any(term in f"{url} {title}".lower() for term in ("oauth", "auth", "scope", "permission", "token", "credential", "consent", "verify"))
+    return linked_from_oauth and provider_match and linked_signal and doc_hint
 
 
 def relevance_report(text: str, url: str, website: str, linked_from_oauth: bool = False, app_name: str = "", title: str = ""):
@@ -129,7 +143,7 @@ def collect_evidence(app_name: str, website: str, max_pages: int = 18, trace: li
             for link in links:
                 link_url = canonical_document_url(link.get("url", ""))
                 haystack = f"{link_url} {link.get('title', '')}".lower()
-                if safe_public_url(link_url) and any(term in haystack for term in DISCOVERY_TERMS) and link_url not in visited:
+                if same_provider_host(link_url, website) and safe_public_url(link_url) and any(term in haystack for term in DISCOVERY_TERMS) and link_url not in visited:
                     queue.append({"url": link_url, "title": link.get("title", ""), "snippet": "Linked from validated OAuth documentation", "linked_from_oauth": True})
             queue.sort(key=lambda candidate: _candidate_score(candidate, website), reverse=True)
     if trace is not None:

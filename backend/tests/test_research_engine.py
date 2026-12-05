@@ -4,7 +4,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, __import__("pathlib").Path(__file__).parents[1].as_posix())
 
-from research_engine import collect_evidence, evidence_claims, evidence_sources, is_oauth_relevant, validate_guide
+from research_engine import canonical_document_url, collect_evidence, evidence_claims, evidence_sources, is_oauth_relevant, validate_guide
+from extractor import _parse_response, extract_claims
 from search import supplied_url_candidates
 
 
@@ -38,6 +39,24 @@ def fake_fetch(url):
 
 
 class ResearchEngineTests(unittest.TestCase):
+    def test_documentation_trailing_slash_is_preserved(self):
+        self.assertEqual(
+            canonical_document_url("https://developers.example.com/docs/oauth/?utm_source=test#scopes"),
+            "https://developers.example.com/docs/oauth/",
+        )
+
+    def test_login_bootstrap_metadata_is_not_oauth_documentation(self):
+        class Response:
+            url = __import__("httpx").URL("https://figma.com/login")
+            headers = {"content-type": "text/html"}
+            content = b'''<html><head><title>Sign in</title></head><body><main>Sign in to continue</main>
+            <script>window.__DATA__={"google_client_id":"abc","sentry_dsn":"https://x","oauth":true};</script>
+            </body></html>'''
+
+        text, title, _ = _parse_response(Response())
+        self.assertNotIn("google_client_id", text)
+        self.assertEqual(extract_claims(text, str(Response.url), title), [])
+
     def test_supplied_documentation_path_is_not_replaced_by_homepage(self):
         self.assertEqual(
             supplied_url_candidates("https://provider.example.com/docs/oauth?utm_source=test"),
@@ -70,6 +89,11 @@ class ResearchEngineTests(unittest.TestCase):
         search.return_value = [{"url": "https://beta.example.com/about", "title": "About", "snippet": "company"}]
         self.assertEqual(collect_evidence("Beta", "https://beta.example.com"), [])
         self.assertFalse(is_oauth_relevant(DOCS["https://beta.example.com/about"][1], "https://beta.example.com/about", "https://beta.example.com"))
+
+    def test_linked_page_needs_oauth_api_signals(self):
+        self.assertFalse(is_oauth_relevant("This page has one scope mention.", "https://beta.example.com/docs/plugins", "https://beta.example.com", linked_from_oauth=True, title="Plugin guide"))
+        self.assertFalse(is_oauth_relevant("Scopes and permissions control access to the API.", "https://beta.example.com/docs/making-network-requests", "https://beta.example.com", linked_from_oauth=True, title="Making Network Requests"))
+        self.assertTrue(is_oauth_relevant("Scopes and permissions control access to the API. Read and write access tokens are issued after authorization.", "https://beta.example.com/docs/scopes", "https://beta.example.com", linked_from_oauth=True, title="OAuth scopes"))
 
     def test_completeness_validator_reports_missing_evidence(self):
         issues = validate_guide({"oauth_configuration": [], "scopes": []}, [], evidence_sources([]))

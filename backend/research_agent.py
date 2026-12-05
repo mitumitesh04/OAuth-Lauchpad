@@ -1,4 +1,4 @@
-import json, logging, os, time
+import json, logging, os, re, time
 import httpx
 from datetime import datetime, timezone
 from urllib.parse import urlparse
@@ -8,6 +8,12 @@ from provider_profiles import profile_for
 
 load_dotenv()
 logger = logging.getLogger("oauth_launchpad.research")
+
+def _scope_name(claim: str) -> str:
+    """Keep the provider's complete permission token, including its action."""
+    raw = claim.split("documented as ", 1)[-1].strip(" `")
+    match = re.match(r"([a-z][a-z0-9_.-]*:(?:read|write|read_write|full|add|delete))\b", raw, re.I)
+    return match.group(1) if match else raw.split(":", 1)[0].strip(" `")
 
 STEPS = ["Identifying provider", "Finding official developer documentation", "Reading OAuth registration pages", "Extracting scopes and redirect requirements", "Checking consent, publishing and verification", "Identifying provider-specific blockers", "Validating source evidence", "Generating complete setup guide"]
 
@@ -60,7 +66,7 @@ def _apply_extracted_claims(guide, claims):
     existing_scopes={str(x.get("name","")).lower() for x in guide["scopes"] if isinstance(x,dict)}
     for claim in claims:
         if claim.get("type")=="scope":
-            raw=claim["claim"]; name=raw.split("documented as ",1)[-1].split(":",1)[0].strip(" `")
+            raw=claim["claim"]; name=_scope_name(raw)
             if name and name.lower() not in existing_scopes:
                 guide["scopes"].append({"name":name,"purpose":raw,"required":"Not publicly documented beyond the cited page.","recommendation":"Confirm this permission against the provider API endpoint used by the integration.","source":claim["source_url"]})
                 existing_scopes.add(name.lower())
@@ -150,14 +156,20 @@ def _evidence_fallback(name, website, use_case, findings):
         item=claim_text(kind, "Could not verify from retrieved provider documentation.")
         config.append({"setting":label,"what":item["claim"],"details":"Claim extracted from retrieved documentation; confirm the linked page before implementation.","source":item.get("source_url",first)})
     prerequisites=[{"item":"Retrieved provider prerequisite","requirement":item["claim"],"mandatory":True,"source":item.get("source_url",first)} for item in by_type.get("prerequisite",[])[:8]]
-    scopes=[{"name":item["claim"].split("documented as ",1)[-1].split(":",1)[0].strip(" `"),"purpose":item["claim"],"required":"Could not verify whether this permission is required for the requested use case.","recommendation":"Confirm the permission against the provider endpoint you will call.","source":item.get("source_url",first)} for item in by_type.get("scope",[])]
+    scopes=[]; seen_scopes=set()
+    for item in by_type.get("scope",[]):
+        scope_name=_scope_name(item["claim"])
+        if not scope_name or scope_name.lower() in seen_scopes:
+            continue
+        seen_scopes.add(scope_name.lower())
+        scopes.append({"name":scope_name,"purpose":item["claim"],"required":"Could not verify whether this permission is required for the requested use case.","recommendation":"Confirm the permission against the provider endpoint you will call.","source":item.get("source_url",first)})
     setup=[]
     for number,(kind,title) in enumerate((("prerequisite","Confirm documented prerequisites"),("flow","Implement the documented OAuth flow"),("redirect_uri","Register the documented redirect URI"),("credentials","Configure the documented client credentials"),("token_endpoint","Implement the documented token exchange")),1):
         item=claim_text(kind,"Could not verify this setup requirement from retrieved documentation.")
         setup.append({"number":number,"title":title,"where":"Provider documentation","instructions":item["claim"],"values":"Use only values shown on the cited page.","expected_result":"The cited requirement is completed or explicitly marked unverified.","source_url":item.get("source_url",first),"common_mistakes":"Do not substitute an undocumented endpoint, scope or redirect URL.","agent_possible":True,"human_required":True,"effort":"Not publicly documented"})
     verification={"development":"Could not verify from retrieved documentation.","public":"Could not verify from retrieved documentation.","submission":"Not publicly documented.","restrictions":"Could not verify from retrieved documentation.","source":first}
     blockers=[{"title":"Unverified provider requirement","cause":"The retrieved pages did not document a specific blocker for this use case.","resolution":"Review the cited OAuth documentation and confirm provider account, permission and distribution conditions before launch.","responsibility":"Developer","source":first}]
-    return {"app_name":name,"name":name,"provider":urlparse(website).netloc,"website":website,"use_case":use_case,"status":"researched" if findings else "inconclusive","provider_overview":{"enables":"OAuth support was found in retrieved documentation.","developer_portal_url":website,"oauth_documentation_url":first,"oauth_flow":claim_text("flow","Could not verify OAuth flow.")["claim"],"own_oauth_application":"Could not verify.","managed_oauth":"Could not verify; review managed OAuth separately."},"difficulty":"Could not verify","active_effort":"Could not verify","approval_wait":"Not publicly documented","time_estimates":{"approval_required":"Could not verify","timeline_factors":[]},"overview":"This guide is generated from retrieved provider documentation; provider-specific facts without evidence are marked unknown.","prerequisites":prerequisites,"registration":{},"oauth_configuration":config,"scopes":scopes,"setup_steps":setup,"verification":verification,"blockers":blockers,"testing_steps":["Test only the authorization flow, callback and API operation documented by the cited sources."],"sources":sources,"uncertainties":["Provider-specific facts not present in retrieved claims remain unverified."],"research_mode":"evidence_fallback"}
+    return {"app_name":name,"name":name,"provider":name or urlparse(website).netloc,"website":website,"use_case":use_case,"status":"researched" if findings else "inconclusive","provider_overview":{"enables":"OAuth support was found in retrieved documentation.","developer_portal_url":website,"oauth_documentation_url":first,"oauth_flow":claim_text("flow","Could not verify OAuth flow.")["claim"],"own_oauth_application":"Could not verify.","managed_oauth":"Could not verify; review managed OAuth separately."},"difficulty":"Could not verify","active_effort":"Could not verify","approval_wait":"Not publicly documented","time_estimates":{"approval_required":"Could not verify","timeline_factors":[]},"overview":"This guide is generated from retrieved provider documentation; provider-specific facts without evidence are marked unknown.","prerequisites":prerequisites,"registration":{},"oauth_configuration":config,"scopes":scopes,"setup_steps":setup,"verification":verification,"blockers":blockers,"testing_steps":["Test only the authorization flow, callback and API operation documented by the cited sources."],"sources":sources,"uncertainties":["Provider-specific facts not present in retrieved claims remain unverified."],"research_mode":"evidence_fallback"}
 
 def research(name, website, use_case=""):
     website=_canonical_url(website)

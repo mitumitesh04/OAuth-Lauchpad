@@ -44,6 +44,15 @@ class FakeGeminiResponse:
 
 
 class ResearchPipelineTests(unittest.TestCase):
+    def test_scope_tokens_keep_permission_action_and_are_deduplicated(self):
+        guide = {"oauth_configuration": []}
+        claims = [
+            {"type":"scope","claim":"Scope/permission documented as file_content:read: reads file content.","source_url":"https://figma.example.com/oauth"},
+            {"type":"scope","claim":"Scope/permission documented as file_content:read: reads file content.","source_url":"https://figma.example.com/oauth"},
+        ]
+        result = research_agent._apply_extracted_claims(guide, claims)
+        self.assertEqual([item["name"] for item in result["scopes"]], ["file_content:read"])
+
     def test_extracted_claims_do_not_become_repeated_configuration_rows(self):
         guide={"oauth_configuration":[{"setting":"Authorization flow","what":"Authorization code","source":"https://alpha.example.com/oauth"}]}
         claims=[{"type":"flow","claim":f"OAuth claim {i}","source_url":"https://alpha.example.com/oauth"} for i in range(20)]

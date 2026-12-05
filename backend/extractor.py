@@ -5,6 +5,11 @@ from bs4 import BeautifulSoup
 
 MAX_PAGE_BYTES = 1_500_000
 MAX_TEXT_CHARS = 24_000
+EMBEDDED_OAUTH_SIGNALS = (
+    "authorization code", "authorization endpoint", "access token",
+    "token endpoint", "redirect_uri", "redirect uri", "client_secret",
+    "client secret", "oauth 2.0", "pkce", "refresh token",
+)
 
 
 def _normalise(value: str) -> str:
@@ -26,7 +31,12 @@ def _parse_response(response):
     embedded = []
     for script in soup.find_all("script"):
         value = script.string or script.get_text(" ")
-        if value and any(word in value.lower() for word in ("oauth", "redirect", "scope", "client_id")):
+        lowered = (value or "").lower()
+        # Login pages commonly contain google_client_id, Sentry metadata or a
+        # generic `oauth` flag. Those values are application bootstrap data,
+        # not provider OAuth requirements, so require multiple strong signals.
+        signal_count = sum(signal in lowered for signal in EMBEDDED_OAUTH_SIGNALS)
+        if value and signal_count >= 2:
             embedded.append(value[:80_000])
     content = soup.find("main") or soup.find("article") or soup.find(attrs={"role": "main"}) or soup.body or soup
     for tag in content.find_all(["script", "style", "nav", "footer", "header", "aside", "form"]):
